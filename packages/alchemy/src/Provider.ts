@@ -328,7 +328,18 @@ export interface ProviderService<
     newBindings: Input<BindingData<Res>>;
     output: Res["Attributes"] | undefined;
   }): Effect.Effect<Diff | void, ProviderError, DiffReq>;
-  // dev?:() => Effect.Effect<void, any, DevReq>;
+  /**
+   * Restore process-local work (e.g. a dev watcher) when diff requested
+   * resume on a noop. Called only during apply, with unchanged inputs.
+   */
+  resume?(input: {
+    id: string;
+    fqn: string;
+    instanceId: string;
+    news: Props<Res>;
+    bindings: BindingData<Res>;
+    output: Res["Attributes"];
+  }): Effect.Effect<void, ProviderError, ReconcileReq>;
   /**
    * Reports what exists at the physical resource {@link precreate} would
    * claim, without writing. A dependency cycle precreates on raw, possibly unresolved

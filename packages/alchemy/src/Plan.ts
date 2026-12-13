@@ -195,6 +195,8 @@ export interface Delete<R extends ResourceLike = ResourceLike> extends BaseNode<
 export interface NoopUpdate<R extends ResourceLike = ResourceLike> extends ApplyNodeBase<R> {
   action: "noop";
   state: CreatedResourceState | UpdatedResourceState;
+  /** Resolved inputs for a provider-requested noop resume. */
+  resume?: { news: R["Props"] };
 }
 
 export interface Replace<R extends ResourceLike = ResourceLike> extends ApplyNodeBase<R> {
@@ -2246,6 +2248,7 @@ const makePlan = <A>(
         return Node<NoopUpdate>({
           action: "noop",
           state: oldState,
+          ...(diff.resume ? { resume: { news } } : {}),
         });
       }
     });

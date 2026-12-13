@@ -11,6 +11,8 @@ import { isPlainData, isPrimitive, mapPlainData } from "./Util/data.ts";
 export type Diff = NoopDiff | UpdateDiff | ReplaceDiff;
 
 export interface NoopDiff {
+  /** Ask apply to resume process-local work without reconciling the resource. */
+  resume?: boolean;
   action: "noop";
   /**
    * Properties that stay stable if `--force` upgrades this noop to an

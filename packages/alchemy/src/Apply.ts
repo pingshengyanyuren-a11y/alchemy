@@ -728,6 +728,19 @@ const executeNode = (
     // ── noop ──
 
     if (node.action === "noop") {
+      if (node.resume && node.provider.resume) {
+        const { instanceId, attr, bindings } = node.state;
+        yield* node.provider
+          .resume({
+            id: logicalId,
+            fqn,
+            instanceId,
+            news: node.resume.news,
+            output: attr,
+            bindings: bindings ?? [],
+          })
+          .pipe(instrumentLifecycle("resume", fqn, node.resource.Type, logicalId, instanceId));
+      }
       // No work to do on the cloud resource — the persisted attr is already
       // stable. Two pieces of row METADATA can still have drifted from the
       // declaration, and this is the only pass that will ever see them:

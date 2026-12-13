@@ -23,8 +23,8 @@
  *   replacement's old-generation delete cannot kill the successor's watcher.
  * - **The dev diff policy** — the diff NEVER bundles or builds:
  *   resource-specific replacement rules run first (spec `replaceOn`), a
- *   fresh session with state rows but no registered watcher forces an
- *   `update` (converges the emulator and restarts the watcher), and
+ *   fresh session with state rows but no registered watcher requires an
+ *   `update` unless the provider verifies it can resume during apply, and
  *   structurally-equal props (spec `normalizeProps`) are a `noop` because
  *   content-only changes are the watch loop's job.
  * - **Serialized reconciles** — engine reconciles, watcher-triggered
@@ -80,7 +80,9 @@ export type DevReplaceDecision =
 export interface DevWatchContext<Props, Attrs> {
   readonly id: string;
   readonly instanceId: string;
-  /** The resolved props of the reconcile that started this watcher. */
+  /** True when the watcher must check for edits made since the last session. */
+  readonly resumed: boolean;
+  /** The resolved props that started this watcher. */
   readonly news: Props;
   /** Attributes at watch start. */
   readonly attrs: Attrs;
@@ -202,6 +204,8 @@ export interface DevWatchSpec<Props, Attrs> {
    * @default identity
    */
   readonly normalizeProps?: (props: Props) => unknown;
+  /** Read-only check for resuming a missing watcher on unchanged inputs. */
+  readonly canResume?: (news: Props, output: Attrs) => Effect.Effect<boolean, unknown, any>;
   /**
    * Pin `precreate`'s news to a stub-compatible shape (Lambda pins the
    * handler-affecting props to the 503 stub's own single-module shape).
@@ -212,7 +216,7 @@ export interface DevWatchSpec<Props, Attrs> {
    * The watch loop, forked (detached, in the provider scope) after every
    * successful reconcile that changes the watch config. Runs with the floci
    * override services provided; failures are logged, never propagated. A
-   * loop that ends counts as dead (the next plan updates and restarts it), so
+   * loop that ends counts as dead (the next apply restarts it), so
    * a spec with nothing to watch for a given props shape must never end.
    */
   readonly startWatch: (ctx: DevWatchContext<Props, Attrs>) => Effect.Effect<void, any, any>;
@@ -330,7 +334,7 @@ export const makeDevWatchProvider = <
               }),
             );
 
-      const ensureWatch = Effect.fn(function* (input: any, attrs: any) {
+      const ensureWatch = Effect.fn(function* (input: any, attrs: any, resumed = false) {
         const strippedNews = stripEffects(input.news);
         const configHash = yield* canonicalHash(
           spec.watchConfigOf(strippedNews as Props, attrs as Attrs),
@@ -402,6 +406,7 @@ export const makeDevWatchProvider = <
         const ctx: DevWatchContext<Props, Attrs> = {
           id: input.id,
           instanceId: input.instanceId,
+          resumed,
           news: strippedNews as Props,
           attrs: attrs as Attrs,
           currentAttrs: Effect.sync(() => entry.attrs as Attrs),
@@ -475,16 +480,26 @@ export const makeDevWatchProvider = <
             const decision = yield* spec.replaceOn({ id, olds, news, output });
             if (decision !== undefined) return decision;
           }
-          // A fresh dev session has state rows but no running watcher (and
-          // possibly a wiped emulator) — force a reconcile to converge floci
-          // and (re)start the watch loop. A DEAD watcher (its loop exited or
-          // was interrupted) counts as none: nothing is handling content
-          // changes for this id anymore.
+          // A watcher only handles content changes. Config and binding
+          // changes always need a reconcile, even on a fresh session.
+          if (
+            diffBindings(oldBindings, newBindings).some((b) => b.action !== "noop") ||
+            havePropsChanged(normalize(olds), normalize(news)!)
+          ) {
+            return { action: "update" as const };
+          }
           const entry = watches.get(id);
           if (
             entry === undefined ||
             (entry.fiber !== undefined && entry.fiber.pollUnsafe() !== undefined)
           ) {
+            // Planning can be speculative. Only apply may start a watcher.
+            if (
+              spec.canResume &&
+              (yield* spec.canResume(news, output).pipe(Effect.provide(services)))
+            ) {
+              return { action: "noop" as const, resume: true };
+            }
             return { action: "update" as const };
           }
           // The watcher may have swapped content SINCE state was last
@@ -500,20 +515,13 @@ export const makeDevWatchProvider = <
           if (persistedHash !== watcherHash) {
             return { action: "update" as const };
           }
-          // Binding data (env vars, policy statements) is applied by
-          // reconcile, not the watch loop. An explicit `noop` is final — the
-          // engine does not re-check bindings after it — so a binding-only
-          // change must plan an update here.
-          if (diffBindings(oldBindings, newBindings).some((b) => b.action !== "noop")) {
-            return { action: "update" as const };
-          }
-          if (!havePropsChanged(normalize(olds), normalize(news)!)) {
-            // Content-only changes are the watch loop's job — the dev diff
-            // never bundles or builds.
-            return { action: "noop" as const };
-          }
-          return { action: "update" as const };
+          return { action: "noop" as const };
         }),
+        ...(spec.canResume
+          ? {
+              resume: (input: any) => withLock(input.id)(ensureWatch(input, input.output, true)),
+            }
+          : {}),
         reconcile: Effect.fn(function* (input: any) {
           return yield* withLock(input.id)(
             Effect.gen(function* () {
