@@ -49,6 +49,17 @@ import { makeFunctionBundler, type FunctionBundleResult } from "./FunctionBundle
 const isFunctionImageProps = (props: FunctionProps): props is FunctionImageProps =>
   props.image !== undefined;
 
+const canResume = (news: FunctionProps, output: Function["Attributes"]) => {
+  // Image functions have no initial watch build to detect offline edits.
+  if (isFunctionImageProps(news) || !output.codeSha256 || !output.code?.hash) {
+    return Effect.succeed(false);
+  }
+  return Lambda.getFunction({ FunctionName: output.functionName }).pipe(
+    Effect.map((fn) => fn.Configuration?.CodeSha256 === output.codeSha256),
+    Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(false)),
+  );
+};
+
 export const FlociFunctionProvider = () =>
   makeDevWatchProvider<Function, FunctionProps, Function["Attributes"]>(
     Function,
@@ -123,16 +134,7 @@ export const FlociFunctionProvider = () =>
               ...props,
               layers: (props.layers ?? []).map(layerVersionArnOf),
             },
-      canResume: (news, output) => {
-        // Image functions have no initial watch build to detect offline edits.
-        if (isFunctionImageProps(news) || !output.codeSha256 || !output.code?.hash) {
-          return Effect.succeed(false);
-        }
-        return Lambda.getFunction({ FunctionName: output.functionName }).pipe(
-          Effect.map((fn) => fn.Configuration?.CodeSha256 === output.codeSha256),
-          Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(false)),
-        );
-      },
+      canResume,
       // Floci validates the Handler FILE against the package at
       // CreateFunction (AWS defers that to first invoke). The precreate 503
       // stub ships a single `index.*` module, so a `bundle: false` /
