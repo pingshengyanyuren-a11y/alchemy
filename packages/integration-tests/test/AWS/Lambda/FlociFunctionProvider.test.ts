@@ -118,7 +118,7 @@ it.live(
         expect(yield* diff({ ...input, output: { ...output, codeSha256: undefined } })).toEqual({
           action: "update",
         });
-        const image = { image: { uri: "registry/repo:latest" } };
+        const image = { architecture: "x86_64" as const, image: { uri: "registry/repo:latest" } };
         expect(yield* diff({ ...input, news: image, olds: image })).toEqual({ action: "update" });
         expect(requests).toEqual([]);
         sha = undefined;
